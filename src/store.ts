@@ -10,7 +10,9 @@ type Cache = {records:Data; pending:Change[]}
 const cacheKey = (account:string) => 'studyspace.v1.' + account
 function read(account:string): Cache {
   const raw = localStorage.getItem(cacheKey(account))
-  return raw ? JSON.parse(raw) : {records:empty(), pending:[]}
+  if (!raw) return {records:empty(), pending:[]}
+  const cache: Cache = JSON.parse(raw)
+  return {...cache, records:{...empty(), ...cache.records}}
 }
 function apply(data: Data, change: Change): Data {
   const {kind,id,row} = change

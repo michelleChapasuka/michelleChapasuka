@@ -44,10 +44,10 @@ export const topics: Row[] = programme.flatMap((line, index) => line.split('|').
   assessment: 'Complete a short closed-book check and record mistakes for revision.',
   resource: ['Khan Academy', 'PhET Interactive Simulations', 'OpenStax', 'Amoeba Sisters'][subject]
 })))
-export const collections = ['topics','plans','sessions','journal','assessments','errors','reviews','resources','goals','tasks','settings'] as const
+export const collections = ['topics','plans','sessions','journal','assessments','errors','reviews','resources','goals','tasks','settings','credentials'] as const
 export type Kind = typeof collections[number]
 export type Data = Record<Kind, Row[]>
-export const empty = (): Data => ({topics:[],plans:[],sessions:[],journal:[],assessments:[],errors:[],reviews:[],resources:[],goals:[],tasks:[],settings:[]})
+export const empty = (): Data => ({topics:[],plans:[],sessions:[],journal:[],assessments:[],errors:[],reviews:[],resources:[],goals:[],tasks:[],settings:[],credentials:[]})
 export const zone = 'Africa/Johannesburg'
 export function day(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year:'numeric',month:'2-digit',day:'2-digit' }).format(date)

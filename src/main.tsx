@@ -4,7 +4,7 @@ import {
  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing,
  Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Clock3, FlaskConical, GraduationCap,
  LayoutDashboard, Leaf, LibraryBig, ListTodo, Menu, Moon, NotebookPen, PanelLeftClose, Pause, Play, Plus, RotateCcw,
- Settings, Sparkles, Square, Sun, Target, Timer, X, Atom, Calculator
+ Settings, Sparkles, Square, Sun, Target, Timer, X, Atom, Calculator, Award
 } from 'lucide-react'
 import type {Session} from '@supabase/supabase-js'
 import {
@@ -14,11 +14,12 @@ import {
 import {cloud,useRecords} from './store'
 import {defaults,labels,RecordForm,type Editor} from './forms'
 import {Diagnostic} from './diagnostic'
+import {Certificates} from './Certificates'
 import './style.css'
 
 const navigation = [
  ['Overview',LayoutDashboard],['Curriculum',BookOpen],['Study Planner',CalendarDays],['Study Timer',Timer],['Journal',NotebookPen],
- ['Assessments',ClipboardCheck],['Revision',RotateCcw],['Resources',LibraryBig],['Analytics',ChartNoAxesColumnIncreasing],['Goals',Target]
+ ['Assessments',ClipboardCheck],['Certificates',Award],['Revision',RotateCcw],['Resources',LibraryBig],['Analytics',ChartNoAxesColumnIncreasing],['Goals',Target]
 ] as const
 type Page = typeof navigation[number][0]
 const subjectIcons = [Calculator,Atom,FlaskConical,Leaf]
@@ -29,7 +30,7 @@ const descriptions: Record<Page,string> = {
  'Study Timer':'Track active study time and keep a record of every session.', Journal:'Keep your notes, questions and reflections in one place.',
  Assessments:'Record results, compare attempts and learn from mistakes.', Revision:'Revisit difficult topics and record what you can recall and apply.',
  Resources:'Organise learning materials by subject and curriculum topic.', Analytics:'Explore and export progress from your recorded activities.',
- Goals:'Set targets and track your programme milestones.'
+ Goals:'Set targets and track your programme milestones.', Certificates:'Plan milestone assessments and keep a portfolio of certificates and badges.'
 }
 function Subject({name}:{name:string}) {
  const ix=subjects.findIndex(s=>s===name)
@@ -341,6 +342,7 @@ function App({account,email}:{account:string;email?:string}){
  function renderAssessments(){
   const list=filters(data.assessments).sort((a,b)=>b.date.localeCompare(a.date))
   return <>
+   <Panel title="Milestone assessments and certificates" sub="Explore suggested free certificate routes for each subject and save your earned awards." action={<button className="button secondary" onClick={()=>go('Certificates')}><Award size={16}/>Explore pathways</button>}><p className="detail-line">Choose a four-week milestone to log practice, record a timed assessment and prepare for a provider’s final exam.</p></Panel>
    <Panel title="Diagnostic assessments" sub="Use topic-level results to decide where to start revising.">
     <div className="diagnostics">{subjects.map(s=>{const list=data.assessments.filter(a=>a.subject===s&&a.scope==='Diagnostic'&&score(a)!==null).sort((a,b)=>a.date.localeCompare(b.date));return <div key={s}><Subject name={s}/><strong>{s}</strong><small>{list.length?list.map(r=>Math.round(score(r)||0)+'%').join(' → '):'No result recorded'}</small><button className="text-btn" onClick={()=>openEditor('assessments',undefined,{title:s+' diagnostic',subject:s,scope:'Diagnostic'})}>Record external result <ArrowRight size={14}/></button><button className="button secondary" onClick={()=>setDiagnostic(s)}>{list.length?'Retake diagnostic':'Take diagnostic'}</button></div>})}</div>
    </Panel>
@@ -351,6 +353,7 @@ function App({account,email}:{account:string;email?:string}){
      const errors=data.errors.filter(e=>e.assessmentId===r.id)
      const previous=data.assessments.filter(a=>a.id!==r.id&&a.title===r.title&&a.subject===r.subject&&(a.date+(a.recordedAt||'')).localeCompare(r.date+(r.recordedAt||''))<0&&score(a)!==null).sort((a,b)=>(b.date+(b.recordedAt||'')).localeCompare(a.date+(a.recordedAt||'')))[0]
      return <div className="record" key={r.id}><Subject name={r.subject}/><div><strong>{r.title}</strong><small>{r.subject} · {shownDate(r.date)} · {r.scope}{r.topic?' · '+topicName(r.topic,allTopics):''}{r.topicsAssessed?' · '+r.topicsAssessed:''}</small>{mark!==null&&<p>{category(mark)}{previous&&' · '+(mark-(score(previous)||0)).toFixed(1)+' pp vs another attempt'}</p>}{r.notes&&<p>{r.notes}</p>}
+      {r.provider&&<p>{r.provider}{r.minutes?' · '+r.minutes+' minutes':''}</p>}{safeLink(r.sourceUrl)&&<a className="text-btn" href={safeLink(r.sourceUrl)} target="_blank" rel="noreferrer">Open assessment source <ArrowUpRight size={13}/></a>}
       <details><summary>Error log ({errors.length})</summary>{errors.map(e=><div key={e.id} className="error-entry"><strong>{e.title}</strong><p>Your answer: {e.incorrect} · Correct answer: {e.correct}</p><p>{e.explanation} · Gap: {e.gap} · Revisit {shownDate(e.date)}</p>{rowButtons('errors',e)}</div>)}<button className="text-btn" onClick={()=>openEditor('errors',undefined,{assessmentId:r.id,date:shift(today,1)})}><Plus size={14}/>Add a mistake</button></details></div>
       <Badge>{mark===null?'Upcoming':mark.toFixed(1)+'%'}</Badge><span className="row-actions"><button className="text-btn" onClick={()=>{const {id:_,...preset}=r;openEditor('assessments',undefined,{...preset,mark:'',date:today,recordedAt:''})}}>Repeat</button>{rowButtons('assessments',r)}</span>
      </div>
@@ -387,19 +390,39 @@ function App({account,email}:{account:string;email?:string}){
    const records=backup as Partial<Data>
    const changes:{kind:Kind;id:string;row:Row}[]=[]
    for(const kind of collections){
-    const list=records[kind]
+    const list=kind==='credentials'&&!('credentials' in records)?[]:records[kind]
     if(!Array.isArray(list))throw new Error()
     const ids=new Set<string>()
     for(const row of list){
      if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!row.id||row.id.length>100||ids.has(row.id)||Object.values(row).some(value=>typeof value!=='string'))throw new Error()
      if('date' in row&&(!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(dateAt(row.date).getTime())))throw new Error()
      if(kind==='sessions'&&(!Number.isFinite(Number(row.elapsed))||Number(row.elapsed)<0))throw new Error()
+     if(kind==='credentials'){
+      const evidence=safeLink(row.url)||row.attachment?.startsWith('data:application/pdf;base64,')
+      if(!row.title||!row.issuer||!row.date||!subjects.includes(row.subject as typeof subjects[number])||row.date>today||!evidence)throw new Error()
+     }
      ids.add(row.id)
      changes.push({kind,id:row.id,row})
     }
    }
    setConfirm({label:'Restore '+changes.length+' records? Matching records will be replaced.',run:()=>{if(save(changes))notify('Backup restored.')}})
   }catch{notify('This file is not a valid StudySpace backup.')}
+ }
+ function renderCertificates(){
+  return <Certificates
+   data={data}
+   topics={allTopics}
+   currentWeek={week}
+   onEdit={setEditor}
+   onDelete={row=>remove('credentials',row)}
+   onExport={rows=>{
+    const portfolio=rows.map(row=>({
+     title:row.title,issuer:row.issuer,subject:row.subject,type:row.type,date:row.date,
+     url:row.url||'',courseUrl:row.courseUrl||'',notes:row.notes||''
+    }))
+    download('studyspace-portfolio.csv',csv(portfolio),'text/csv;charset=utf-8')
+   }}
+  />
  }
  function renderAnalytics(){
   const sessions=filters(data.sessions), plans=filters(data.plans), results=filters(data.assessments).filter(r=>score(r)!==null)
@@ -467,7 +490,7 @@ function App({account,email}:{account:string;email?:string}){
    <Panel title="Programme milestones"><div className="records">{milestones.map(([label,done])=><div className="record" key={label}><span className="subject-icon s0"><Target size={16}/></span><div><strong>{label}</strong></div><Badge>{done?'Complete':'Upcoming'}</Badge></div>)}</div></Panel>
   </>
  }
- const pageContent:Record<Page,()=>ReactNode>={Overview:renderDashboard,Curriculum:renderCurriculum,'Study Planner':renderPlanner,'Study Timer':renderTimer,Journal:renderJournal,Assessments:renderAssessments,Revision:renderRevision,Resources:renderResources,Analytics:renderAnalytics,Goals:renderGoals}
+ const pageContent:Record<Page,()=>ReactNode>={Overview:renderDashboard,Curriculum:renderCurriculum,'Study Planner':renderPlanner,'Study Timer':renderTimer,Journal:renderJournal,Assessments:renderAssessments,Certificates:renderCertificates,Revision:renderRevision,Resources:renderResources,Analytics:renderAnalytics,Goals:renderGoals}
  const actions:Partial<Record<Page,[Kind,string]>>={Curriculum:['topics','Add topic'],'Study Planner':['plans','Add activity'],Journal:['journal','New entry'],Assessments:['assessments','Add assessment'],Revision:['reviews','Schedule a review'],Resources:['resources','Save resource'],Goals:['goals','Add goal']}
  const action=actions[page]
  return <div className={'shell '+(collapsed?'collapsed ':'')+(drawer?'drawer-open':'')}>
@@ -490,7 +513,7 @@ function App({account,email}:{account:string;email?:string}){
   </div>
   {notice&&<div className="toast" role="status">{notice}<button className="icon" aria-label="Dismiss" onClick={()=>setNotice('')}><X size={16}/></button></div>}
   {diagnostic&&<Diagnostic subject={diagnostic} onClose={()=>setDiagnostic(null)} onSave={(row,errors)=>save([{kind:'assessments',id:row.id,row},...errors.map(item=>({kind:'errors' as const,id:item.id,row:item}))])}/>}
-  {editor&&<RecordForm key={editor.kind+editor.row?.id} editor={editor} allTopics={allTopics} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
+  {editor&&<RecordForm key={editor.kind+editor.row?.id} editor={editor} allTopics={allTopics} assessments={data.assessments} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
   {confirm&&<div className="overlay"><section className="modal confirm" role="alertdialog" aria-label={confirm.label}><h2>{confirm.label}</h2><div className="button-row"><button autoFocus className="button secondary" onClick={()=>setConfirm(null)}>Cancel</button><button className="button primary" onClick={()=>{confirm.run();setConfirm(null)}}>Confirm</button></div></section></div>}
  </div>
 }
