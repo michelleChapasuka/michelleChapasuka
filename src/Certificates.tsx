@@ -7,7 +7,7 @@ import {
   pretty,
   safeLink,
   score,
-  subjects,
+  subjects as refresherSubjects,
   sumTime,
   type Data,
   type Row
@@ -26,6 +26,8 @@ type Props = {
   data: Data
   topics: Row[]
   currentWeek: number
+  subjects?: readonly string[]
+  school?: boolean
   onEdit: (editor: Editor) => void
   onDelete: (row: Row) => void
   onExport: (rows: Row[]) => void
@@ -41,10 +43,10 @@ function ProviderLink({ url, children }: { url: string; children: ReactNode }) {
   ) : null
 }
 
-export function Certificates({ data, topics, currentWeek, onEdit, onDelete, onExport }: Props) {
+export function Certificates({ data, topics, currentWeek, subjects=refresherSubjects, school=false, onEdit, onDelete, onExport }: Props) {
   const [subject, setSubject] = useState<string>(subjects[0])
   const [phase, setPhase] = useState(Math.floor((currentWeek - 1) / 4))
-  const [view, setView] = useState('Milestone pathways')
+  const [view, setView] = useState(school?'My certificates':'Milestone pathways')
   const [query, setQuery] = useState('')
   const endWeek = (phase + 1) * 4
   const phaseTopics = topics.filter(
@@ -159,7 +161,7 @@ export function Certificates({ data, topics, currentWeek, onEdit, onDelete, onEx
 
   return (
     <>
-      <div className="tabs" aria-label="Certificate sections">
+      {!school&&<div className="tabs" aria-label="Certificate sections">
         {['Milestone pathways', 'My certificates'].map((name) => (
           <button
             key={name}
@@ -170,7 +172,7 @@ export function Certificates({ data, topics, currentWeek, onEdit, onDelete, onEx
             {name}
           </button>
         ))}
-      </div>
+      </div>}
       <div className="filter-bar">
         <label>
           Pathway subject

@@ -8,13 +8,20 @@ import {
 } from 'lucide-react'
 import type {Session} from '@supabase/supabase-js'
 import {
- activities, category, clock, collections, colours, day, dateAt, duration, monday, percent, phases, pretty, recommended, safeLink, score,
- shift, statuses, subjects, sumTime, time, timerTime, topicName, topics, wall, zone, type Active, type Data, type Kind, type Row
+ activities, category, clock, collections, colours, day, dateAt, duration, monday, percent, phases as refresherPhases, pretty, recommended, safeLink, score,
+ shift, statuses, subjects as refresherSubjects, sumTime, time, timerTime, topicName, topics as refresherTopics, wall, zone, type Active, type Data, type Kind, type Row
 } from './data'
 import {cloud,useRecords} from './store'
 import {defaults,labels,RecordForm,type Editor} from './forms'
 import {Diagnostic} from './diagnostic'
 import {Certificates} from './Certificates'
+import {LearningProfiles, SchoolSources} from './LearningProfiles'
+import {forProgramme, isSchoolProfile, programmeChanges, profileSubjects, profileTitle, schoolBlocks, type SchoolProfile} from './school'
+import {schoolTopics} from './school-topics'
+import {SchoolCurriculum} from './SchoolCurriculum'
+import {blockUnlocked, checkpointQuestions} from './school-checkpoints'
+import {SchoolCheckpoint} from './SchoolCheckpoint'
+import {TopicResources} from './TopicResources'
 import './style.css'
 
 const navigation = [
@@ -33,9 +40,9 @@ const descriptions: Record<Page,string> = {
  Goals:'Set targets and track your programme milestones.', Certificates:'Plan milestone assessments and keep a portfolio of certificates and badges.'
 }
 function Subject({name}:{name:string}) {
- const ix=subjects.findIndex(s=>s===name)
+ const ix=refresherSubjects.findIndex(s=>s===name)
  const Icon=subjectIcons[ix]||BookOpen
- return <span className={'subject-icon s'+ix}><Icon size={17}/></span>
+ return <span className={'subject-icon s'+Math.max(0,ix)}><Icon size={17}/></span>
 }
 function Badge({children}:{children:ReactNode}) {return <span className="badge">{children}</span>}
 function Empty({icon:Icon=CalendarDays,title,children}:{icon?:typeof CalendarDays;title:string;children?:ReactNode}){
@@ -91,16 +98,54 @@ function Root(){
  if(loading)return <main className="auth">Loading StudySpace…</main>
  if(cloud&&!session)return <Login/>
  const account=session?.user.id||'local'
- return <App key={account} account={account} email={session?.user.email}/>
+ return <LearningWorkspace key={account} account={account} email={session?.user.email}/>
 }
-function App({account,email}:{account:string;email?:string}){
- const {data,save,message}=useRecords(account)
+type SaveRecords=(changes:{kind:Kind;id:string;row:Row|null}[])=>boolean
+function LearningWorkspace({account,email}:{account:string;email?:string}){
+ const records=useRecords(account)
+ const [choosing,setChoosing]=useState(false)
+ const profiles=records.data.settings.filter(isSchoolProfile)
+ const selected=records.data.settings.find(row=>row.id==='learning-context')?.active||''
+ const profile=profiles.find(row=>row.id===selected)||null
+ const workspace=profile?.id||''
+ function pauseCurrentTimer(){
+  const key='studyspace.timer.'+account+(workspace?'.'+workspace:'')
+  const timer:Active|null=JSON.parse(localStorage.getItem(key)||'null')
+  if(timer&&timer.running!==null){
+   localStorage.setItem(key,JSON.stringify({...timer,accumulated:wall(timer,Date.now()),running:null}))
+  }
+ }
+ function select(id:string){
+  if(id!==workspace)pauseCurrentTimer()
+  return records.save([{kind:'settings',id:'learning-context',row:{id:'learning-context',active:id}}])
+ }
+ function create(profile:SchoolProfile){
+  pauseCurrentTimer()
+  const allocation=Object.fromEntries(profileSubjects(profile).map(subject=>[subject,String(Number((Number(profile.weeklyMin)/profileSubjects(profile).length).toFixed(2)))]))
+  return records.save([
+   {kind:'settings',id:profile.id,row:profile},
+   {kind:'settings',id:profile.id+'-preferences',row:{...defaults.settings,...allocation,id:profile.id+'-preferences',key:'preferences',workspace:profile.id,weeklyMin:profile.weeklyMin,weeklyMax:profile.weeklyMax,revision:'0',block:'1'}},
+   ...schoolTopics(profile).map(row=>({kind:'topics' as const,id:row.id,row})),
+   {kind:'settings',id:'learning-context',row:{id:'learning-context',active:profile.id}}
+  ])
+ }
+ return <>
+  <App key={account+workspace} account={account} email={email} profile={profile} data={forProgramme(records.data,workspace)} allData={records.data} save={changes=>records.save(programmeChanges(changes,workspace))} restore={records.save} message={records.message} onChoose={()=>setChoosing(true)}/>
+  {choosing&&<LearningProfiles profiles={profiles} current={workspace} onClose={()=>setChoosing(false)} onSelect={select} onCreate={create}/>}
+ </>
+}
+function App({account,email,profile,data,allData,save,restore,message,onChoose}:{account:string;email?:string;profile:SchoolProfile|null;data:Data;allData:Data;save:SaveRecords;restore:SaveRecords;message:string;onChoose:()=>void}){
+ const subjects=profile?profileSubjects(profile):[...refresherSubjects]
+ const topics=profile?[]:refresherTopics
+ const phases=profile?schoolBlocks(profile):refresherPhases
  const [page,setPage]=useState<Page>(getPage)
  const [collapsed,setCollapsed]=useState(false)
  const [drawer,setDrawer]=useState(false)
  const [dark,setDark]=useState(()=>localStorage.getItem('studyspace.dark')==='true')
- const [diagnostic,setDiagnostic]=useState<typeof subjects[number]|null>(null)
+ const [diagnostic,setDiagnostic]=useState<typeof refresherSubjects[number]|null>(null)
  const [editor,setEditor]=useState<Editor|null>(null)
+ const [guideTopic,setGuideTopic]=useState<Row|null>(null)
+ const [checkpoint,setCheckpoint]=useState<{subject:string;block:number}|null>(null)
  const [notice,setNotice]=useState('')
  const [showAlerts,setShowAlerts]=useState(false)
  const [confirm,setConfirm]=useState<{label:string;run:()=>void}|null>(null)
@@ -110,7 +155,7 @@ function App({account,email}:{account:string;email?:string}){
  const [calendarMode,setCalendarMode]=useState('Week')
  const [filter,setFilter]=useState({subject:'',topic:'',query:'',from:'',to:'',phase:''})
  const [openWeek,setOpenWeek]=useState<string[]>([])
- const activeKey='studyspace.timer.'+account
+ const activeKey='studyspace.timer.'+account+(profile?'.'+profile.id:'')
  const [active,setActive]=useState<Active|null>(()=>JSON.parse(localStorage.getItem(activeKey)||'null'))
  const [timer,setTimer]=useState({subject:subjects[0] as string,topic:'',type:activities[0],notes:'',mode:'Stopwatch',work:25,rest:5,plan:''})
  useEffect(()=>{const handle=()=>{setPage(getPage());setFilter({subject:'',topic:'',query:'',from:'',to:'',phase:''})};window.addEventListener('hashchange',handle);return ()=>window.removeEventListener('hashchange',handle)},[])
@@ -119,12 +164,14 @@ function App({account,email}:{account:string;email?:string}){
  useEffect(()=>{const handle=(e:StorageEvent)=>{if(e.key===activeKey)setActive(JSON.parse(e.newValue||'null'))};window.addEventListener('storage',handle);return ()=>window.removeEventListener('storage',handle)},[activeKey])
  useEffect(()=>{if(!notice)return;const id=setTimeout(()=>setNotice(''),4500);return ()=>clearTimeout(id)},[notice])
  const today=day(new Date(now)), startWeek=monday(today), endWeek=shift(startWeek,6)
- const settings={...defaults.settings,...data.settings.find(r=>r.id==='preferences')}
+ const settings:Record<string,string>={...defaults.settings,...(profile?{weeklyMin:profile.weeklyMin,weeklyMax:profile.weeklyMax}:{}),...data.settings.find(r=>r.id==='preferences'||r.key==='preferences')}
  const weeklyMin=Number(settings.weeklyMin),weeklyMax=Number(settings.weeklyMax)
  const modified=new Map(data.topics.map(r=>[r.id,r]))
  const allTopics=[...topics.map(r=>modified.get(r.id)||r),...data.topics.filter(r=>!topics.some(t=>t.id===r.id))].filter(r=>r.hidden!=='true').sort((a,b)=>Number(a.week)-Number(b.week)||Number(a.order)-Number(b.order))
- const week=settings.start?Math.min(24,Math.max(1,Math.floor((dateAt(today).getTime()-dateAt(settings.start).getTime())/604800000)+1)):1
- const phase=Math.floor((week-1)/4)
+ const topicUnlocked=(topic:Row)=>!profile||blockUnlocked(profile,data,allTopics,topic.subject,Number(topic.week))
+ const studyTopics=allTopics.filter(topicUnlocked)
+ const week=profile?Number(settings.block||1):settings.start?Math.min(24,Math.max(1,Math.floor((dateAt(today).getTime()-dateAt(settings.start).getTime())/604800000)+1)):1
+ const phase=profile?week-1:Math.floor((week-1)/4)
  const thisWeek=data.sessions.filter(r=>r.date>=startWeek&&r.date<=endWeek)
  const daily=data.sessions.filter(r=>r.date===today)
  const todaysPlans=data.plans.filter(r=>r.date===today&&r.status!=='Cancelled').sort((a,b)=>a.start.localeCompare(b.start))
@@ -149,8 +196,14 @@ function App({account,email}:{account:string;email?:string}){
  function saveEditor(row:Row){
   if(!editor)return false
   const kind=editor.kind
+  const linkedTopic=allTopics.find(topic=>topic.id===row.topic)
+  const targetTopic=kind==='topics'?row:linkedTopic
+  if(profile&&targetTopic&&!topicUnlocked(targetTopic)&&(kind!=='topics'||['In progress','Completed'].includes(row.status))){
+   notify('Pass the subject’s checkpoint before studying or completing this topic.');return false
+  }
   const changes:{kind:Kind;id:string;row:Row}[]=[]
   if(kind==='settings')row.id='preferences'
+  if(kind==='resources')row.checkedAt=row.titleCheck==='Checked by me'?(row.checkedAt||day()):''
   if(kind==='assessments'&&!row.recordedAt)row.recordedAt=new Date().toISOString()
   if(kind==='topics'&&row.status==='Completed'&&!row.completedAt)row.completedAt=new Date().toISOString()
   if(kind==='plans'){
@@ -180,7 +233,7 @@ function App({account,email}:{account:string;email?:string}){
  }
  function startTimer(event:FormEvent){
   event.preventDefault()
-  if(!timer.topic||localStorage.getItem(activeKey))return
+  if(!timer.topic||localStorage.getItem(activeKey)||!studyTopics.some(topic=>topic.id===timer.topic))return
   const stamp=Date.now()
   storeActive({...timer,id:crypto.randomUUID(),start:stamp,running:stamp,accumulated:0})
  }
@@ -195,6 +248,8 @@ function App({account,email}:{account:string;email?:string}){
   if(save(changes)){storeActive(null);notify('Study session saved.')}
  }
  function fromPlan(plan:Row){
+  const topic=allTopics.find(topic=>topic.id===plan.topic)
+  if(profile&&topic&&!topicUnlocked(topic)){setCheckpoint({subject:topic.subject,block:Number(topic.week)});return}
   if(!active)setTimer(t=>({...t,subject:plan.subject,topic:plan.topic,type:plan.type,notes:plan.notes||'',plan:plan.id}))
   go('Study Timer')
  }
@@ -208,7 +263,7 @@ function App({account,email}:{account:string;email?:string}){
  const filters=(rows:Row[])=>rows.filter(r=>
   (!filter.query||Object.values(r).join(' ').toLowerCase().includes(filter.query.toLowerCase())||topicName(r.topic,allTopics).toLowerCase().includes(filter.query.toLowerCase()))&&
   (!filter.subject||r.subject===filter.subject)&&(!filter.topic||r.topic===filter.topic)&&(!filter.from||r.date>=filter.from)&&(!filter.to||r.date<=filter.to)&&
-  (!filter.phase||Math.ceil(Number(allTopics.find(t=>t.id===r.topic)?.week||r.week)/4)===Number(filter.phase)))
+  (!filter.phase||(profile?Number(allTopics.find(t=>t.id===r.topic)?.week||r.week):Math.ceil(Number(allTopics.find(t=>t.id===r.topic)?.week||r.week)/4))===Number(filter.phase)))
  const setField=(key:keyof typeof filter,value:string)=>setFilter(f=>({...f,[key]:value,...(key==='subject'?{topic:''}:{})}))
  const filterBar=(search=true,phaseFilter=false)=><div className="filter-bar">
    {search&&<label>Search<input type="search" value={filter.query} onChange={e=>setField('query',e.target.value)} placeholder="Search records"/></label>}
@@ -223,7 +278,7 @@ function App({account,email}:{account:string;email?:string}){
   ['Unfinished activities',todayTasks.length>0&&todayTasks.length+' outstanding task(s).'],
   ['Weekly target',sumTime(thisWeek)<weeklyMin*3600000&&duration(weeklyMin*3600000-sumTime(thisWeek))+' remaining to reach your weekly minimum.'],
   ['Revision',due.length>0&&due.length+' review(s) due.'],
-  ['Milestones',week===24&&'Final assessments are due in programme week 24.']
+  ['Milestones',!profile&&week===24&&'Final assessments are due in programme week 24.']
  ].filter(([key,text])=>text&&settings.reminders?.split(',').includes(String(key)))
  const display=active?timerTime(active,now):null
  function renderDashboard(){
@@ -235,10 +290,11 @@ function App({account,email}:{account:string;email?:string}){
   const hours=Number(new Intl.DateTimeFormat('en-ZA',{timeZone:zone,hour:'numeric',hourCycle:'h23'}).format(now))
   const greeting=hours<12?'Good morning':hours<18?'Good afternoon':'Good evening'
   return <>
+   {profile&&!studyTopics.length&&<Panel title="Start with a diagnostic checkpoint" action={<button className="button primary" onClick={()=>go('Curriculum')}>Open checkpoints</button>}><p className="detail-line">Pass the short checkpoint for a subject to unlock its first study block.</p></Panel>}
    <div className="hero">
     <div className="hero-copy"><span className="hero-label"><Sparkles size={14}/> YOUR LEARNING WORKSPACE</span><h1>{greeting}!</h1><p>Build knowledge one study session at a time.</p><button className="button hero-button" onClick={()=>go('Study Timer')}><Play size={15} fill="currentColor"/>{active?'Open study timer':'Start study session'}</button></div>
     <div className="hero-art" aria-hidden="true"><span/><span/><span/><span/><div className="art-spark">✦</div><div className="art-dot"/></div>
-    <div className="hero-phase"><span><BookOpen size={15}/> PROGRAMME WEEK {week} OF 24</span><strong>{phases[phase]}</strong><Bar value={week/24*100}/></div>
+    <div className="hero-phase"><span><BookOpen size={15}/>{profile?'STUDY BLOCK '+week+' OF '+profile.blocks:'PROGRAMME WEEK '+week+' OF 24'}</span><strong>{profile?profile.level+' · '+profile.curriculumName:phases[phase]}</strong><Bar value={week/(profile?Number(profile.blocks):24)*100}/></div>
    </div>
    <div className="metrics">
     {([
@@ -264,7 +320,7 @@ function App({account,email}:{account:string;email?:string}){
     <Panel title="Quick actions" sub="Keep your learning records up to date">
       <div className="quick-list">{([[CalendarDays,'Add a study activity','plans'],[NotebookPen,'Record study notes','journal'],[ListTodo,'Add a task','tasks'],[ClipboardCheck,'Record an assessment','assessments']] as const).map(([Icon,label,kind])=><button key={kind} onClick={()=>openEditor(kind)}><Icon size={17}/>{label}<ChevronRight size={16}/></button>)}</div>
     </Panel>
-    <Panel title="Programme progress" sub={'Week '+week+' · '+phases[phase]}><div className="report-stack"><span>Current week completion · {percent(allTopics.filter(r=>Number(r.week)===week))}%</span><Bar value={percent(allTopics.filter(r=>Number(r.week)===week))}/><strong>Recently completed</strong>{allTopics.filter(r=>r.completedAt&&r.status==='Completed').sort((a,b)=>b.completedAt.localeCompare(a.completedAt)).slice(0,3).map(r=><span key={r.id}>{r.title}</span>)}{!allTopics.some(r=>r.status==='Completed')&&<small>No completed topics yet.</small>}</div></Panel>
+    <Panel title="Programme progress" sub={(profile?'Study block ':'Week ')+week+' · '+phases[phase]}><div className="report-stack"><span>{profile?'Current block':'Current week'} completion · {percent(allTopics.filter(r=>Number(r.week)===week))}%</span><Bar value={percent(allTopics.filter(r=>Number(r.week)===week))}/><strong>Recently completed</strong>{allTopics.filter(r=>r.completedAt&&r.status==='Completed').sort((a,b)=>b.completedAt.localeCompare(a.completedAt)).slice(0,3).map(r=><span key={r.id}>{r.title}</span>)}{!allTopics.some(r=>r.status==='Completed')&&<small>No completed topics yet.</small>}</div></Panel>
     <Panel title="Study time by subject" sub="This week"><div className="report-stack">{subjects.map((s,i)=>{const amount=sumTime(thisWeek.filter(r=>r.subject===s));return <div key={s}><div className="split"><span>{s}</span><strong>{duration(amount)}</strong></div><Bar value={study?amount/study*100:0} colour={colours[i]}/></div>})}</div></Panel>
     <Panel title="Learning follow-up"><div className="report-stack"><strong>Upcoming assessments</strong>{upcomingAssessments.slice(0,3).map(r=><span key={r.id}>{r.title} · {shownDate(r.date)}</span>)}{!upcomingAssessments.length&&<small>No upcoming assessments.</small>}<strong>Topics to revise</strong>{revisionTopics.slice(0,3).map(r=><span key={r.id}>{r.title}</span>)}{!revisionTopics.length&&<small>No topics flagged for revision.</small>}</div></Panel>
     <Panel title="Tasks" action={addButton('tasks','Add task')}><div className="records">{data.tasks.length?data.tasks.map(r=><div className="record" key={r.id}><input aria-label={'Complete '+r.title} type="checkbox" checked={r.status==='Completed'} onChange={e=>update('tasks',{...r,status:e.target.checked?'Completed':'Outstanding'})}/><div><strong>{r.title}</strong><small>{shownDate(r.date)}</small></div>{rowButtons('tasks',r)}</div>):<Empty icon={ListTodo} title="No tasks yet"/>}</div></Panel>
@@ -272,6 +328,7 @@ function App({account,email}:{account:string;email?:string}){
   </>
  }
  function renderCurriculum(){
+  if(profile)return <SchoolCurriculum profile={profile} topics={allTopics} data={data} onGuide={setGuideTopic} onCheckpoint={(subject,block)=>setCheckpoint({subject,block})} block={String(week)} onBlock={block=>update('settings',{...settings,id:'preferences',block})} onEdit={row=>openEditor('topics',row)} onDelete={row=>remove('topics',row)} onStatus={(row,status)=>update('topics',{...row,status,completedAt:status==='Completed'?new Date().toISOString():''})} onPlan={row=>openEditor('plans',undefined,{subject:row.subject,topic:row.id})} onImport={rows=>save(rows.map(row=>({kind:'topics',id:row.id,row})))}/>
   return <>
    <div className="subject-summary">{subjects.map((s,i)=><Panel key={s} title={s} action={<Subject name={s}/>}><Bar value={percent(allTopics.filter(r=>r.subject===s))} colour={colours[i]}/><small>{percent(allTopics.filter(r=>r.subject===s))}% complete</small></Panel>)}</div>
    {weak.length>0&&<Panel title="Recommended practice"><div className="records">{weak.slice(0,4).map(r=><div className="record" key={r.id}><Subject name={r.subject}/><div><strong>Revisit {r.topic?topicName(r.topic,allTopics):r.topicsAssessed||r.subject+' foundations'}</strong><small>{r.title} · {Math.round(score(r)||0)}%. Practise this material before moving on.</small></div>{addButton('plans','Plan practice',{subject:r.subject,topic:r.topic,type:'Revising previous material'})}</div>)}</div></Panel>}
@@ -279,7 +336,7 @@ function App({account,email}:{account:string;email?:string}){
     {[1,2,3,4].map(offset=>{
      const number=String(index*4+offset), list=allTopics.filter(r=>r.week===number), expanded=openWeek.includes(number)
      return <div className="week-block" key={number}><button className="week-toggle" aria-expanded={expanded} onClick={()=>setOpenWeek(v=>expanded?v.filter(n=>n!==number):[...v,number])}><span><strong>Week {number}</strong><small>{list.filter(r=>r.status==='Completed').length} / {list.length} topics complete</small></span>{expanded?<ChevronDown size={18}/>:<ChevronRight size={18}/>}</button>
-     {expanded&&<div className="records">{list.map(r=><div className="record topic-record" key={r.id}><Subject name={r.subject}/><div><small>{r.subject}</small><strong>{r.title}</strong><details><summary>Learning plan</summary><p><b>Objectives</b> {r.objectives}</p><p><b>Activities</b> {r.practice}</p><p><b>Assessment</b> {r.assessment}</p><p><b>Resource</b> {r.resource}</p></details></div><div className="record-controls"><select aria-label={'Status for '+r.title} value={r.status} onChange={e=>{const status=e.target.value;update('topics',{...r,status,completedAt:status==='Completed'?new Date().toISOString():''});if(status==='Requires revision')review(r)}}>{statuses.map(s=><option key={s}>{s}</option>)}</select><span className="row-actions"><button className="text-btn" onClick={()=>review(r)}>Schedule review</button>{rowButtons('topics',r)}</span></div></div>)}</div>}</div>
+     {expanded&&<div className="records">{list.map(r=><div className="record topic-record" key={r.id}><Subject name={r.subject}/><div><small>{r.subject}</small><button className="topic-name" onClick={()=>setGuideTopic(r)}>{r.title}</button><button className="text-btn" onClick={()=>setGuideTopic(r)}>Resources and provider topic names</button><details><summary>Learning plan</summary><p><b>Objectives</b> {r.objectives}</p><p><b>Activities</b> {r.practice}</p><p><b>Assessment</b> {r.assessment}</p><p><b>Resource</b> {r.resource}</p></details></div><div className="record-controls"><select aria-label={'Status for '+r.title} value={r.status} onChange={e=>{const status=e.target.value;update('topics',{...r,status,completedAt:status==='Completed'?new Date().toISOString():''});if(status==='Requires revision')review(r)}}>{statuses.map(s=><option key={s}>{s}</option>)}</select><span className="row-actions"><button className="text-btn" onClick={()=>review(r)}>Schedule review</button>{rowButtons('topics',r)}</span></div></div>)}</div>}</div>
     })}
    </Panel>)}
   </>
@@ -308,6 +365,7 @@ function App({account,email}:{account:string;email?:string}){
  function renderTimer(){
   return <>
    <Panel title={active?'Study in progress':'Session timer'} sub={active?active.subject+' · '+topicName(active.topic,allTopics):'Choose a subject and topic before starting.'} className="timer-panel">
+    {profile&&!studyTopics.some(topic=>topic.subject===timer.subject)&&<p className="detail-line">Pass a checkpoint in Curriculum to unlock topics for this subject. <button className="text-btn" onClick={()=>go('Curriculum')}>Open checkpoints</button></p>}
     <div className="timer-clock">{clock(display?.display??0)}</div>
     {active&&display?<div className="timer-controls">
      <Badge>{active.running===null?'Paused':display.resting?'Break':active.mode==='Pomodoro'?'Focus':'Studying'}</Badge>
@@ -321,8 +379,8 @@ function App({account,email}:{account:string;email?:string}){
      </div>
     </div>:<form className="timer-controls" onSubmit={startTimer}>
      <div className="form-grid">
-      <label>Subject<select value={timer.subject} onChange={e=>setTimer({...timer,subject:e.target.value,topic:'',plan:''})}>{subjects.map(s=><option key={s}>{s}</option>)}</select></label>
-      <label>Topic<select aria-label="Topic" required value={timer.topic} onChange={e=>setTimer({...timer,topic:e.target.value,plan:''})}><option value="">Select a topic</option>{allTopics.filter(t=>t.subject===timer.subject).map(t=><option key={t.id} value={t.id}>W{t.week} · {t.title}</option>)}</select></label>
+      <label>Subject<select aria-label="Subject" value={timer.subject} onChange={e=>setTimer({...timer,subject:e.target.value,topic:'',plan:''})}>{subjects.map(s=><option key={s}>{s}</option>)}</select></label>
+      <label>Topic<select aria-label="Topic" required value={timer.topic} onChange={e=>setTimer({...timer,topic:e.target.value,plan:''})}><option value="">Select a topic</option>{studyTopics.filter(t=>t.subject===timer.subject).map(t=><option key={t.id} value={t.id}>{profile?'Block ':'W'}{t.week} · {t.title}</option>)}</select></label>
       <label>Activity<select value={timer.type} onChange={e=>setTimer({...timer,type:e.target.value})}><option value="">No activity type</option>{activities.map(t=><option key={t}>{t}</option>)}</select></label>
       <label>Timer mode<select aria-label="Timer mode" value={timer.mode} onChange={e=>setTimer({...timer,mode:e.target.value})}><option>Stopwatch</option><option>Pomodoro</option></select></label>
       {timer.mode==='Pomodoro'&&<><label>Focus minutes<input required type="number" min={1} max={120} value={timer.work} onChange={e=>setTimer({...timer,work:Number(e.target.value)})}/></label><label>Break minutes<input required type="number" min={1} max={120} value={timer.rest} onChange={e=>setTimer({...timer,rest:Number(e.target.value)})}/></label></>}
@@ -342,10 +400,12 @@ function App({account,email}:{account:string;email?:string}){
  function renderAssessments(){
   const list=filters(data.assessments).sort((a,b)=>b.date.localeCompare(a.date))
   return <>
-   <Panel title="Milestone assessments and certificates" sub="Explore suggested free certificate routes for each subject and save your earned awards." action={<button className="button secondary" onClick={()=>go('Certificates')}><Award size={16}/>Explore pathways</button>}><p className="detail-line">Choose a four-week milestone to log practice, record a timed assessment and prepare for a provider’s final exam.</p></Panel>
-   <Panel title="Diagnostic assessments" sub="Use topic-level results to decide where to start revising.">
-    <div className="diagnostics">{subjects.map(s=>{const list=data.assessments.filter(a=>a.subject===s&&a.scope==='Diagnostic'&&score(a)!==null).sort((a,b)=>a.date.localeCompare(b.date));return <div key={s}><Subject name={s}/><strong>{s}</strong><small>{list.length?list.map(r=>Math.round(score(r)||0)+'%').join(' → '):'No result recorded'}</small><button className="text-btn" onClick={()=>openEditor('assessments',undefined,{title:s+' diagnostic',subject:s,scope:'Diagnostic'})}>Record external result <ArrowRight size={14}/></button><button className="button secondary" onClick={()=>setDiagnostic(s)}>{list.length?'Retake diagnostic':'Take diagnostic'}</button></div>})}</div>
-   </Panel>
+   {profile?<><SchoolSources profile={profile}/><Panel title={profile.level+' assessments'} sub="Record results against the current school syllabus and exam specification."><div className="diagnostics">{subjects.map(subject=><div key={subject}><strong>{subject}</strong>{addButton('assessments','Record school result',{subject,title:subject+' · '+profile.level+' assessment',scope:'Phase',week:String(week),provider:profile.curriculumName,sourceUrl:profile.authorityUrl})}<button className="text-btn" onClick={()=>openEditor('assessments',undefined,{subject,title:subject+' · '+profile.level+' diagnostic',scope:'Diagnostic'})}>Record diagnostic result</button></div>)}</div></Panel></>:<>
+    <Panel title="Milestone assessments and certificates" sub="Explore suggested free certificate routes for each subject and save your earned awards." action={<button className="button secondary" onClick={()=>go('Certificates')}><Award size={16}/>Explore pathways</button>}><p className="detail-line">Choose a four-week milestone to log practice, record a timed assessment and prepare for a provider’s final exam.</p></Panel>
+    <Panel title="Diagnostic assessments" sub="Use topic-level results to decide where to start revising.">
+     <div className="diagnostics">{refresherSubjects.map(s=>{const list=data.assessments.filter(a=>a.subject===s&&a.scope==='Diagnostic'&&score(a)!==null).sort((a,b)=>a.date.localeCompare(b.date));return <div key={s}><Subject name={s}/><strong>{s}</strong><small>{list.length?list.map(r=>Math.round(score(r)||0)+'%').join(' → '):'No result recorded'}</small><button className="text-btn" onClick={()=>openEditor('assessments',undefined,{title:s+' diagnostic',subject:s,scope:'Diagnostic'})}>Record external result <ArrowRight size={14}/></button><button className="button secondary" onClick={()=>setDiagnostic(s)}>{list.length?'Retake diagnostic':'Take diagnostic'}</button></div>})}</div>
+    </Panel>
+   </>}
    {filterBar()}
    <Panel title="Assessment history">
     {list.length?<div className="records">{list.map(r=>{
@@ -355,7 +415,7 @@ function App({account,email}:{account:string;email?:string}){
      return <div className="record" key={r.id}><Subject name={r.subject}/><div><strong>{r.title}</strong><small>{r.subject} · {shownDate(r.date)} · {r.scope}{r.topic?' · '+topicName(r.topic,allTopics):''}{r.topicsAssessed?' · '+r.topicsAssessed:''}</small>{mark!==null&&<p>{category(mark)}{previous&&' · '+(mark-(score(previous)||0)).toFixed(1)+' pp vs another attempt'}</p>}{r.notes&&<p>{r.notes}</p>}
       {r.provider&&<p>{r.provider}{r.minutes?' · '+r.minutes+' minutes':''}</p>}{safeLink(r.sourceUrl)&&<a className="text-btn" href={safeLink(r.sourceUrl)} target="_blank" rel="noreferrer">Open assessment source <ArrowUpRight size={13}/></a>}
       <details><summary>Error log ({errors.length})</summary>{errors.map(e=><div key={e.id} className="error-entry"><strong>{e.title}</strong><p>Your answer: {e.incorrect} · Correct answer: {e.correct}</p><p>{e.explanation} · Gap: {e.gap} · Revisit {shownDate(e.date)}</p>{rowButtons('errors',e)}</div>)}<button className="text-btn" onClick={()=>openEditor('errors',undefined,{assessmentId:r.id,date:shift(today,1)})}><Plus size={14}/>Add a mistake</button></details></div>
-      <Badge>{mark===null?'Upcoming':mark.toFixed(1)+'%'}</Badge><span className="row-actions"><button className="text-btn" onClick={()=>{const {id:_,...preset}=r;openEditor('assessments',undefined,{...preset,mark:'',date:today,recordedAt:''})}}>Repeat</button>{rowButtons('assessments',r)}</span>
+      <Badge>{mark===null?'Upcoming':mark.toFixed(1)+'%'}</Badge><span className="row-actions">{r.scope==='School checkpoint'?<button className="text-btn danger" onClick={()=>remove('assessments',r)}>Delete</button>:<><button className="text-btn" onClick={()=>{const {id:_,...preset}=r;openEditor('assessments',undefined,{...preset,mark:'',date:today,recordedAt:''})}}>Repeat</button>{rowButtons('assessments',r)}</>}</span>
      </div>
     })}</div>:<Empty icon={ClipboardCheck} title="No matching assessments"/>}
    </Panel>
@@ -380,14 +440,15 @@ function App({account,email}:{account:string;email?:string}){
  }
  function renderResources(){
   const resources=filters(data.resources)
-  return <><Panel title="Recommended platforms"><div className="resources-grid">{recommended.map(([name,description,url])=><a className="resource-link" key={name} href={url} target="_blank" rel="noreferrer"><LibraryBig size={20}/><strong>{name}</strong><small>{description}</small><ArrowUpRight size={16}/></a>)}</div></Panel>
-   {filterBar()}<Panel title="Saved resources">{resources.length?<div className="records">{resources.map(r=><div className="record" key={r.id}><Subject name={r.subject}/><div><strong>{safeLink(r.url)?<a href={safeLink(r.url)} target="_blank" rel="noreferrer">{r.title} <ArrowUpRight size={13}/></a>:r.title}</strong><small>{r.subject} · {topicName(r.topic,allTopics)} · {r.type}</small>{r.notes&&<p>{r.notes}</p>}</div><Badge>{r.status}</Badge>{rowButtons('resources',r)}</div>)}</div>:<Empty icon={LibraryBig} title="No matching resources"/>}</Panel></>
+  return <>{profile?<SchoolSources profile={profile}/>:<Panel title="Recommended platforms"><div className="resources-grid">{recommended.map(([name,description,url])=><a className="resource-link" key={name} href={url} target="_blank" rel="noreferrer"><LibraryBig size={20}/><strong>{name}</strong><small>{description}</small><ArrowUpRight size={16}/></a>)}</div></Panel>}
+   {filterBar()}<Panel title="Saved resources">{resources.length?<div className="records">{resources.map(r=><div className="record" key={r.id}><Subject name={r.subject}/><div><strong>{safeLink(r.url)?<a href={safeLink(r.url)} target="_blank" rel="noreferrer">{r.title} <ArrowUpRight size={13}/></a>:r.title}</strong><small>{r.subject} · {topicName(r.topic,allTopics)} · {r.type}</small>{r.providerTopic&&<p>{r.provider} · {r.providerTopic}</p>}{r.providerPath&&<p>{r.providerPath}</p>}{r.titleCheck==='Checked by me'&&<small>Provider title checked by you</small>}{r.notes&&<p>{r.notes}</p>}</div><Badge>{r.status}</Badge>{rowButtons('resources',r)}</div>)}</div>:<Empty icon={LibraryBig} title="No matching resources"/>}</Panel></>
  }
  async function restoreBackup(file:File){
   try{
    const backup:unknown=JSON.parse(await file.text())
    if(typeof backup!=='object'||backup===null||Array.isArray(backup))throw new Error()
    const records=backup as Partial<Data>
+   const knownProfiles=[...allData.settings.filter(isSchoolProfile),...(records.settings||[]).filter(isSchoolProfile)]
    const changes:{kind:Kind;id:string;row:Row}[]=[]
    for(const kind of collections){
     const list=kind==='credentials'&&!('credentials' in records)?[]:records[kind]
@@ -397,15 +458,18 @@ function App({account,email}:{account:string;email?:string}){
      if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!row.id||row.id.length>100||ids.has(row.id)||Object.values(row).some(value=>typeof value!=='string'))throw new Error()
      if('date' in row&&(!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(dateAt(row.date).getTime())))throw new Error()
      if(kind==='sessions'&&(!Number.isFinite(Number(row.elapsed))||Number(row.elapsed)<0))throw new Error()
+     if(kind==='settings'&&row.tier==='school'&&!isSchoolProfile(row))throw new Error()
+     if(kind==='settings'&&row.id==='learning-context')continue
+     if(row.workspace&&!knownProfiles.some(profile=>profile.id===row.workspace))throw new Error()
      if(kind==='credentials'){
       const evidence=safeLink(row.url)||row.attachment?.startsWith('data:application/pdf;base64,')
-      if(!row.title||!row.issuer||!row.date||!subjects.includes(row.subject as typeof subjects[number])||row.date>today||!evidence)throw new Error()
+      if(!row.title||!row.issuer||!row.date||!row.subject||row.date>today||!evidence)throw new Error()
      }
      ids.add(row.id)
      changes.push({kind,id:row.id,row})
     }
    }
-   setConfirm({label:'Restore '+changes.length+' records? Matching records will be replaced.',run:()=>{if(save(changes))notify('Backup restored.')}})
+   setConfirm({label:'Restore '+changes.length+' records across all learning programmes? Matching records will be replaced.',run:()=>{if(restore(changes))notify('Backup restored.')}})
   }catch{notify('This file is not a valid StudySpace backup.')}
  }
  function renderCertificates(){
@@ -413,6 +477,8 @@ function App({account,email}:{account:string;email?:string}){
    data={data}
    topics={allTopics}
    currentWeek={week}
+   subjects={subjects}
+   school={Boolean(profile)}
    onEdit={setEditor}
    onDelete={row=>remove('credentials',row)}
    onExport={rows=>{
@@ -445,7 +511,7 @@ function App({account,email}:{account:string;email?:string}){
   ]
   const exportRows=[...sessions.map(row=>({...row,record:'Study session',topic:topicName(row.topic,allTopics)})),...plans.map(row=>({...row,record:'Study plan',topic:topicName(row.topic,allTopics)})),...results.map(row=>({...row,record:'Assessment result',percentage:String(score(row)),topic:topicName(row.topic,allTopics)}))]
   return <>{filterBar(false,true)}
-   <div className="button-row report-buttons"><button className="button secondary" onClick={()=>download('studyspace-report.csv',csv([...statistics.map(([metric,value])=>({record:'Summary',metric,value})),...exportRows]),'text/csv;charset=utf-8')}><ArrowDownToLine size={16}/>Export CSV</button><button className="button secondary" onClick={()=>window.print()}><ArrowDownToLine size={16}/>Print / Save PDF</button><button className="button secondary" onClick={()=>download('studyspace-backup.json',JSON.stringify(data,null,2),'application/json')}><ArrowDownToLine size={16}/>Export full backup</button><label className="button secondary restore-button">Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void restoreBackup(file)}}/></label></div>
+   <div className="button-row report-buttons"><button className="button secondary" onClick={()=>download('studyspace-report.csv',csv([...statistics.map(([metric,value])=>({record:'Summary',metric,value})),...exportRows]),'text/csv;charset=utf-8')}><ArrowDownToLine size={16}/>Export CSV</button><button className="button secondary" onClick={()=>window.print()}><ArrowDownToLine size={16}/>Print / Save PDF</button><button className="button secondary" onClick={()=>download('studyspace-backup.json',JSON.stringify(allData,null,2),'application/json')}><ArrowDownToLine size={16}/>Export full backup</button><label className="button secondary restore-button">Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void restoreBackup(file)}}/></label></div>
    <div className="subject-summary">{statistics.map(([label,value])=><article className="metric" key={label}><div><span>{label}</span></div><strong>{value}</strong></article>)}</div>
    <div className="dashboard-grid">{subjects.filter(s=>!filter.subject||s===filter.subject).map((s)=>{
     const rows=results.filter(r=>r.subject===s).sort((a,b)=>a.date.localeCompare(b.date))
@@ -463,7 +529,7 @@ function App({account,email}:{account:string;email?:string}){
   const allocation=[...subjects,'revision'] as const
   const latest=(subject:string)=>data.assessments.filter(r=>r.subject===subject&&score(r)!==null).sort((a,b)=>b.date.localeCompare(a.date))[0]
   const completeThrough=(number:number)=>{const rows=allTopics.filter(t=>Number(t.week)<=number);return rows.length>0&&percent(rows)===100&&rows.every(r=>r.status==='Completed')}
-  const milestones:[string,boolean][]=[
+  const milestones:[string,boolean][]=profile?phases.map((name,index)=>{const list=allTopics.filter(topic=>Number(topic.week)===index+1);return [name+' topics completed',list.length>0&&list.every(topic=>topic.status==='Completed')]}):[
    ['Complete the initial diagnostic assessments',subjects.every(s=>data.assessments.some(r=>r.subject===s&&r.scope==='Diagnostic'&&score(r)!==null))],
    ['Complete the first four weeks',completeThrough(4)],['Complete the first 12 weeks',completeThrough(12)],
    ...([['Complete the advanced high-school phase',4],['Complete the university preparation phase',5]] as const).map(([label,n]):[string,boolean]=>{const rows=allTopics.filter(t=>Math.ceil(Number(t.week)/4)===n);return [label,rows.length>0&&rows.every(t=>t.status==='Completed')]}),
@@ -480,8 +546,8 @@ function App({account,email}:{account:string;email?:string}){
    }
   }
   return <>
-   <Panel title="Weekly study allocation" sub={'Suggested total: '+allocation.reduce((sum,s)=>sum+Number(settings[s]),0)+' hours'} action={<button className="button secondary" onClick={()=>openEditor('settings',{...settings,id:'preferences'})}><Settings size={15}/>Edit preferences</button>}>
-    <div className="report-stack">{allocation.map(s=><div className="split" key={s}><span>{s==='revision'?'General revision and assessment':s}</span><strong>{settings[s]} h</strong></div>)}</div>
+   <Panel title="Weekly study allocation" sub={'Suggested total: '+Number(allocation.reduce((sum,s)=>sum+Number(settings[s]||0),0).toFixed(2))+' hours'} action={<button className="button secondary" onClick={()=>openEditor('settings',{...settings,id:'preferences'})}><Settings size={15}/>Edit preferences</button>}>
+    <div className="report-stack">{allocation.map(s=><div className="split" key={s}><span>{s==='revision'?'General revision and assessment':s}</span><strong>{settings[s]||'0'} h</strong></div>)}</div>
    </Panel>
    <Panel title="Study targets">
     <div className="report-stack"><div className="split"><strong>Weekly study target</strong><span>{duration(sumTime(thisWeek))} / {weeklyMin}–{weeklyMax} h</span></div><Bar value={sumTime(thisWeek)/(weeklyMin*3600000)*100}/></div>
@@ -506,14 +572,17 @@ function App({account,email}:{account:string;email?:string}){
     <div className="top-tools"><span className="top-date"><CalendarDays size={16}/>{pretty(today,{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</span><button className="icon outlined" aria-label={dark?'Light theme':'Dark theme'} onClick={()=>setDark(!dark)}>{dark?<Sun size={17}/>:<Moon size={17}/>}</button><div className="alerts-wrap"><button className="icon outlined alert-button" aria-label="Reminders" aria-expanded={showAlerts} onClick={()=>setShowAlerts(!showAlerts)}><Bell size={17}/></button>{showAlerts&&<div className="alerts panel"><strong>Reminders</strong>{alerts.length?alerts.map(([key,text])=><p key={String(key)}>{text}</p>):<p>You’re all caught up.</p>}<button className="text-btn" onClick={()=>{setShowAlerts(false);openEditor('settings',{...settings,id:'preferences'})}}>Reminder preferences</button></div>}</div></div>
    </header>
    <main id="main" className="content">
-    {page!=='Overview'&&<header className="page-heading"><div><button className="text-btn back" onClick={()=>go('Overview')}><ArrowLeft size={15}/>Overview</button><h1>{page}</h1><p>{descriptions[page]}</p></div>{action&&addButton(...action)}</header>}
+    <div className="programme-bar"><div><GraduationCap size={19}/><span><strong>{profile?'School learner':'Refresher'}</strong><small>{profile?profileTitle(profile):'24-week independent learning programme'}</small></span></div><span className="button-row">{profile&&<button className="text-btn" onClick={()=>go('Resources')}>Priority sources</button>}<button className="button secondary" onClick={onChoose}>Change programme</button></span></div>
+    {page!=='Overview'&&<header className="page-heading"><div><button className="text-btn back" onClick={()=>go('Overview')}><ArrowLeft size={15}/>Overview</button><h1>{page}</h1><p>{profile&&['Curriculum','Certificates'].includes(page)?profile.level+' · '+profile.curriculumName:descriptions[page]}</p></div>{action&&addButton(...action)}</header>}
     <div className="page-stack">{pageContent[page]()}</div>
     <footer className="main-footer"><span><CircleHelp size={15}/>{message}</span><span>Africa/Johannesburg · SAST</span></footer>
    </main>
   </div>
   {notice&&<div className="toast" role="status">{notice}<button className="icon" aria-label="Dismiss" onClick={()=>setNotice('')}><X size={16}/></button></div>}
   {diagnostic&&<Diagnostic subject={diagnostic} onClose={()=>setDiagnostic(null)} onSave={(row,errors)=>save([{kind:'assessments',id:row.id,row},...errors.map(item=>({kind:'errors' as const,id:item.id,row:item}))])}/>}
-  {editor&&<RecordForm key={editor.kind+editor.row?.id} editor={editor} allTopics={allTopics} assessments={data.assessments} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
+  {editor&&<RecordForm key={editor.kind+editor.row?.id} editor={editor} allTopics={studyTopics} assessments={data.assessments} subjects={subjects} schoolBlocks={profile?Number(profile.blocks):0} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
+  {guideTopic&&<TopicResources topic={guideTopic} profile={profile} resources={data.resources} onClose={()=>setGuideTopic(null)} onMessage={notify} onSave={preset=>{setGuideTopic(null);openEditor('resources',undefined,preset)}} onEdit={row=>{setGuideTopic(null);openEditor('resources',row)}}/>}
+  {checkpoint&&profile&&<SchoolCheckpoint key={checkpoint.subject+checkpoint.block} profile={profile} subject={checkpoint.subject} block={checkpoint.block} questions={checkpointQuestions(profile,data,allTopics,checkpoint.subject,checkpoint.block)} canAttempt={checkpoint.block===1||blockUnlocked(profile,data,allTopics,checkpoint.subject,checkpoint.block-1)} onClose={()=>setCheckpoint(null)} onSave={row=>update('assessments',row)} onQuestions={row=>update('settings',row)}/>}
   {confirm&&<div className="overlay"><section className="modal confirm" role="alertdialog" aria-label={confirm.label}><h2>{confirm.label}</h2><div className="button-row"><button autoFocus className="button secondary" onClick={()=>setConfirm(null)}>Cancel</button><button className="button primary" onClick={()=>{confirm.run();setConfirm(null)}}>Confirm</button></div></section></div>}
  </div>
 }

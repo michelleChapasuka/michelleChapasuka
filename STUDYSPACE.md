@@ -49,3 +49,31 @@ For an existing Git checkout, it reuses its origin. It can move a clean checkout
 Stop an older StudySpace terminal with Ctrl+C before starting the launcher so port 5173 is available. Keep the launcher window open while you want updates. A running update can refresh the app, so save unfinished form entries before an update. Closing the launcher ends its checks. The next launch checks for changes made while it was closed.
 
 `npm run desktop` starts the same updater from a connected checkout. `npm test` checks folder connection, backup, fast-forward updates and protection of local work using temporary Git repositories.
+
+## Refresher and school learner programmes
+
+Use **Change programme** to open the refresher programme or create a school programme. The refresher retains its 24-week mathematics and science sequence, study allocation, diagnostics and certificate pathways. Existing records belong to the refresher programme automatically.
+
+For school learners, choose the country, curriculum, grade/year/stage, state or region, exam board and subjects. South Africa offers Grades 8–12, with Natural Sciences in Grades 8–9 and Physical Sciences and Life Sciences in Grades 10–12. School-system selectors also cover the UK nations, United States, India, Canada, Australia, Kenya and Nigeria. Cambridge International and custom school syllabuses can be selected for any country. Custom programmes accept the school’s own grade or stage name.
+
+Curriculum authorities, the selected school’s syllabus, exam boards and relevant local practice resources are prioritised in **Resources**, **Curriculum** and **Assessments**. Khan Academy provides supporting topic practice. State/province-specific programmes need the local syllabus link and course sequence supplied by the learner or school. Country selection identifies relevant authorities; exact content depends on the selected curriculum, grade, subjects and examination year.
+
+Editable maths and science starter outlines are supplied for CAPS, England, US school study, CBSE/NCERT and Cambridge pathways. Check these outlines against the current school syllabus before relying on their coverage or sequence. Add further subjects and paste the school’s topic list using `Subject | Study block number | Topic`. The source websites were blocked by the Cloud network policy during development, so current syllabus editions, link access and complete official alignment remain unverified.
+
+Each school programme has its own topics, study plans, timer, journal, assessments, revision records, resources and progress. Switching programme pauses a running timer. Advancing to another grade is supported by creating another programme while retaining the previous programme’s history. The initial school independent-study target is 5–8 hours per week and can be customised during setup and in preferences. All programme dates currently use Africa/Johannesburg.
+
+### Diagnostic checkpoints
+
+School subjects use a checkpoint before each study block. Three correct answers out of three unlock that subject’s block, and earlier checkpoints must be passed before attempting later ones. Failed attempts are saved with feedback and can be repeated. Question responses and the question version determine the unlock. A manually entered percentage cannot grant access.
+
+Built-in foundation questions are selected from maths and science learning areas in the preceding block, with the first block used for entry readiness. For other subjects or a different syllabus focus, choose **Use syllabus-specific questions** and enter three questions, answer options, correct answers and explanations. Changing the checkpoint questions requires a fresh passing attempt. Lesson completion is recorded using the topic status controls after study.
+
+School profiles, question definitions and programme-tagged records use the existing private account storage. Full JSON backups include every programme and checkpoint attempt. Restoring records retains the currently selected view. Unit tests for the checkpoint model use Node’s TypeScript support, available in Node.js 22.18 and newer. Node.js 24 LTS is recommended for running the development checks.
+
+### Topic resource guides
+
+Click a topic in **Curriculum**, or choose **Resources and provider topic names**, to open its resource guide. School topic guides become available when the corresponding checkpoint is passed. The guide shows the learning objective, saved resource matches, the school’s priority curriculum sources, and suggested routes and search terms for Khan Academy, Siyavula, PhET, OpenStax and Amoeba Sisters where relevant.
+
+Suggested routes and search vocabulary have not been verified against current provider pages. They are labelled accordingly and link to the provider’s homepage. A saved exact match can hold the provider name, lesson/unit name, course and unit path, and the actual lesson URL. Select **Checked by me** after confirming the wording on the provider’s website. The app records the check date. Editing the provider, lesson name, path, URL or subject resets that check for review.
+
+Site-access additions for the learning providers were saved in the Cloud environment draft so their current lesson names can be checked directly after the owner reviews and saves the environment settings and publishes the environment. Draft persistence does not establish that the running machine can access those sites.
