@@ -35,3 +35,17 @@ The course list uses the student’s suggested Saylor University and OpenLearn r
 Use **Plan certificate exam** to schedule an external exam, then **Record exam result** to update that planned record with your score. Repeated attempts stay in assessment history. Under **My certificates**, save the award’s exact title, issuer, completion date and credential link or PDF. You can add other providers using **Add credential**. Portfolio exports include the recorded details, and the full JSON backup includes PDF attachments.
 
 Existing browser records and older JSON backups continue to work. If you already enabled Supabase, rerun `supabase/schema.sql` to permit the new `credentials` category under the same ownership and row-level security rules. This update preserves existing rows.
+
+## Automatic updates in the same Windows folder
+
+Install [Git for Windows](https://git-scm.com/downloads/win) once using its default options. For the first connection, save the supplied `Connect-StudySpace.cmd` in your existing StudySpace folder beside `package.json`, then double-click it. This connector uses the same contents as the repository’s `Start-StudySpace.cmd` under a separate name so Git can install its managed launcher on the first update. After connection, double-click `Start-StudySpace.cmd` whenever you want to open the app and receive updates. The Node.js installation used for StudySpace is also used by the launcher.
+
+The launcher connects that folder to `michelleChapasuka/michelleChapasuka` on GitHub and checks `main` every 60 seconds while its window is open. It checks immediately when you start it again. Updates are applied to that same folder and the app restarts at `http://localhost:5173/`. Dependency changes trigger `npm ci` automatically. Open that address in your usual browser to use your saved study records.
+
+For a ZIP-based copy, the launcher first downloads its connection script from this repository over HTTPS. It clones a temporary checkout, backs up existing source files it replaces into a sibling folder named `…-before-link-…`, then connects the app folder in place. Local configuration and files outside the repository’s tracked paths are retained. If the connection fails during file copying, it restores the replaced files from that backup.
+
+For an existing Git checkout, it reuses its origin. It can move a clean checkout onto `main` when its history is included in GitHub’s `main`. Updates pause when there are local code edits, local commits requiring review, a conflicting untracked file, or an origin pointing to another repository. Network and installation failures are shown in the launcher window and retried. Local work can be reviewed in your editor before resuming updates.
+
+Stop an older StudySpace terminal with Ctrl+C before starting the launcher so port 5173 is available. Keep the launcher window open while you want updates. A running update can refresh the app, so save unfinished form entries before an update. Closing the launcher ends its checks. The next launch checks for changes made while it was closed.
+
+`npm run desktop` starts the same updater from a connected checkout. `npm test` checks folder connection, backup, fast-forward updates and protection of local work using temporary Git repositories.
