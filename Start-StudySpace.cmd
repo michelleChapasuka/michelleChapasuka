@@ -27,7 +27,7 @@ if errorlevel 1 (
 if exist "scripts\desktop.mjs" goto local
 echo Connecting your existing folder to StudySpace on GitHub...
 set "STUDYSPACE_BOOTSTRAP=%TEMP%\studyspace-desktop-%RANDOM%-%RANDOM%.mjs"
-powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/michelleChapasuka/michelleChapasuka/main/scripts/desktop.mjs' -OutFile $env:STUDYSPACE_BOOTSTRAP"
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/michelleChapasuka/StudySpace-Project/main/scripts/desktop.mjs' -OutFile $env:STUDYSPACE_BOOTSTRAP"
 if errorlevel 1 goto download_failed
 node "%STUDYSPACE_BOOTSTRAP%"
 set "STUDYSPACE_EXIT=%ERRORLEVEL%"

@@ -134,3 +134,12 @@ test('a downloaded connector can receive the managed launcher on its first updat
   assert.equal(await readFile(path.join(f.desktop, 'Start-StudySpace.cmd'), 'utf8'), launcher)
   assert.equal(await readFile(path.join(f.desktop, 'Connect-StudySpace.cmd'), 'utf8'), launcher)
 })
+
+test('recognises both GitHub addresses after the repository rename',async t=>{
+ const f=await fixture(t)
+ for(const url of ['https://github.com/michelleChapasuka/michelleChapasuka.git','https://github.com/michelleChapasuka/StudySpace-Project.git']){
+  await git(f.desktop,'remote','set-url','origin',url)
+  assert.equal(await connectFolder(f.desktop),null)
+  assert.equal(await git(f.desktop,'config','--get','remote.origin.url'),url)
+ }
+})

@@ -10,7 +10,8 @@ import {pathToFileURL} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const execute = promisify(execFile)
-const repository = 'https://github.com/michelleChapasuka/michelleChapasuka.git'
+const repository = 'https://github.com/michelleChapasuka/StudySpace-Project.git'
+const previousRepository = 'https://github.com/michelleChapasuka/michelleChapasuka.git'
 const remoteBranch = 'refs/remotes/origin/main'
 const lockName = '.studyspace-desktop.lock'
 
@@ -34,7 +35,9 @@ async function exists(filename) {
 }
 
 function sameRepository(first, second) {
-  return first.replace(/\.git$/, '').toLowerCase() === second.replace(/\.git$/, '').toLowerCase()
+  const normalise = value => value.replace(/\.git$/, '').toLowerCase()
+  return normalise(first) === normalise(second) ||
+    (normalise(second) === normalise(repository) && normalise(first) === normalise(previousRepository))
 }
 
 export async function connectFolder(folder, remote = repository) {
